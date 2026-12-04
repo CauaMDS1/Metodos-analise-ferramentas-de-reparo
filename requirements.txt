@@ -1,0 +1,7 @@
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.15.3
+statsmodels==0.14.5
+matplotlib==3.10.7
+lizard==1.26.1
+pycparser==2.23

@@ -1,5 +1,4 @@
 /.venv/
-/dados_reparo/
 /resultados_reparo/
 __pycache__/
 *.py[cod]

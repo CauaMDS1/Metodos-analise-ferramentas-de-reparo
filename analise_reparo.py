@@ -6,19 +6,24 @@ Use Python 3.11 a 3.13. Instale as dependências e execute:
     python -m pip install -r requirements.txt
     python analise_reparo.py
 
-Os caminhos padrão são relativos ao arquivo do script. Na primeira execução,
-ele baixa as fontes públicas para dados_reparo/ e grava os resultados em
-resultados_reparo/. Se estiver em outputs/ e encontrar as fontes em work/ no
-projeto, reutiliza esse cache. Use --dados e --saida para escolher outros caminhos.
+Os caminhos padrão são relativos ao arquivo do script. Os dados públicos já
+estão em dados_reparo/ no repositório, com os hashes SHA-256 conferidos a cada
+execução; se algum arquivo faltar, o script o baixa da fonte original. Os
+resultados são gravados em resultados_reparo/. Use --dados e --saida para
+escolher outros caminhos.
 Nenhuma ferramenta de reparo, submissão C ou patch Java é executado pelo script.
-
-Nota de reprodução: o IC95% percentil MENTOR–Verifix calculado nesta versão
-arredonda para 22,9 a 51,0 p.p. O artigo informa 22,8 a 50,8 p.p. O script
-usa os mesmos sorteios bootstrap para os três pares. Os p-valores exatos
-e as decisões com ajuste de Holm coincidem com os do artigo.
 """
 
 from __future__ import annotations
+
+import sys
+
+if not ((3, 11) <= sys.version_info[:2] <= (3, 13)):
+    sys.exit(
+        f"Este script requer Python 3.11, 3.12 ou 3.13; foi iniciado com Python "
+        f"{sys.version.split()[0]}. Crie o ambiente com uma dessas versões "
+        "(veja o README)."
+    )
 
 import argparse
 import hashlib
@@ -67,6 +72,13 @@ FONTES = {
     "single_line_bug_list.txt": f"{RAIZ_JAVA}/d4j_scripts/resources/single_line_bug_list.txt",
     "result-d4j.txt": f"{RAIZ_JAVA}/patch_assessment_result/genuine/result-d4j.txt",
 }
+# Hashes dos arquivos usados no artigo (acesso em 30/11/2026).
+SHA256 = {
+    "mentor-fonte.zip": "4cd7d083fae88854fe6839d7ee64d6a6d7f120867f78562d90a6ab093f43b919",
+    "c-pack-009c469.zip": "214e18298097f63fa5fdcbb59ec7c9708b04ee818756deaf8057d7e1daa00138",
+    "single_line_bug_list.txt": "cea8fa8fa5fd95b94b7c08719d5da41340e4d435cca20b78d0ffbf1b8a304a02",
+    "result-d4j.txt": "069b298050977bfa5ada7a198e38fc5368f847a3eb4300d036ae266b6833218d",
+}
 CONFIGURACOES = {
     "MENTOR": ("Granite", "Sk_De-TS"),
     "CLARA": ("Clara", "Clusters"),
@@ -86,10 +98,24 @@ RECORTES = {
 }
 
 
+def sha256(caminho: Path) -> str:
+    return hashlib.sha256(caminho.read_bytes()).hexdigest()
+
+
 def obter_fonte(pasta: Path, arquivo: str) -> Path:
+    caminho = baixar_fonte(pasta, arquivo)
+    if sha256(caminho) != SHA256[arquivo]:
+        # Os critérios de conteúdo (1.431 programas, 25 exercícios, 140 bugs)
+        # continuam sendo verificados adiante; aqui só avisamos.
+        print(f"Aviso: o SHA-256 de {caminho} difere do arquivo usado no artigo.")
+    return caminho
+
+
+def baixar_fonte(pasta: Path, arquivo: str) -> Path:
     caminho = pasta / arquivo
     if caminho.is_file() and caminho.stat().st_size:
         return caminho
+    print(f"Baixando {arquivo}...")
     url = FONTES[arquivo]
     try:
         req = Request(url, headers={"User-Agent": "reanalise-academica-reparo/1.0"})
@@ -613,7 +639,7 @@ def metadados(fontes: dict[str, Path]) -> dict:
         "repeticoes_bootstrap_e_friedman": REPETICOES,
         "alpha": ALPHA,
         "arquivos": {
-            nome: {"url": FONTES[nome], "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            nome: {"url": FONTES[nome], "sha256": sha256(path), "confere_com_artigo": sha256(path) == SHA256[nome]}
             for nome, path in fontes.items()
         },
         "dependencias": {
@@ -709,17 +735,12 @@ def executar(dados: Path, saida: Path, apenas_c: bool) -> None:
     print(f"Arquivos e gráficos em {saida.resolve()}")
 
 
-def caminhos_padrao() -> tuple[Path, Path]:
-    pasta_script = Path(__file__).resolve().parent
-    projeto = pasta_script.parent
-    cache_projeto = projeto / "work"
-    if pasta_script.name == "outputs" and all((cache_projeto / nome).is_file() for nome in FONTES):
-        return cache_projeto, projeto / "resultados_reparo"
-    return pasta_script / "dados_reparo", pasta_script / "resultados_reparo"
-
-
 def main() -> None:
-    dados_padrao, saida_padrao = caminhos_padrao()
+    # Evita UnicodeEncodeError ao imprimir "−" em consoles ou arquivos cp1252.
+    for fluxo in (sys.stdout, sys.stderr):
+        fluxo.reconfigure(encoding="utf-8", errors="replace")
+    pasta_script = Path(__file__).resolve().parent
+    dados_padrao, saida_padrao = pasta_script / "dados_reparo", pasta_script / "resultados_reparo"
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dados", type=Path, default=dados_padrao,
                         help="Pasta de download ou cache dos dados públicos.")

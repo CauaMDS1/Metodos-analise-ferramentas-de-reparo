@@ -49,6 +49,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
@@ -460,19 +461,27 @@ def salvar(figura, pasta: Path, nome: str) -> None:
     plt.close(figura)
 
 
-def boxplot_exercicios(ax, taxas: pd.DataFrame, exemplo: str | None = None) -> None:
+def boxplot_exercicios(ax, taxas: pd.DataFrame, exemplo: str | None = None,
+                       caixas_artigo: bool = False) -> None:
     posicoes = np.arange(len(FERRAMENTAS))
     for _, linha in taxas.iterrows():
         ax.plot(posicoes, linha.to_numpy() * 100, color="#8498b0", alpha=0.42, lw=0.85, zorder=1)
+    contorno = "#1f4e79"
+    estilo_linhas = {"color": contorno, "linewidth": 1.1} if caixas_artigo else {}
     caixas = ax.boxplot(
         [taxas[nome].to_numpy() * 100 for nome in FERRAMENTAS],
         positions=posicoes, widths=0.45, patch_artist=True, showfliers=False,
-        medianprops={"color": "#172b3d", "linewidth": 1.7},
+        medianprops={"color": "#111111" if caixas_artigo else "#172b3d", "linewidth": 1.9 if caixas_artigo else 1.7},
+        whiskerprops=estilo_linhas, capprops=estilo_linhas,
     )
     for i, ferramenta in enumerate(FERRAMENTAS):
         cor = CORES[ferramenta]
-        caixas["boxes"][i].set(facecolor=cor, edgecolor=cor, alpha=0.22)
-        ax.scatter(np.full(len(taxas), i), taxas[ferramenta] * 100, s=25,
+        if caixas_artigo:
+            # Figura 1 do artigo: caixas iguais e pontos com a cor da ferramenta.
+            caixas["boxes"][i].set(facecolor="#d6e4f0", edgecolor=contorno, linewidth=1.1, alpha=1)
+        else:
+            caixas["boxes"][i].set(facecolor=cor, edgecolor=cor, alpha=0.22)
+        ax.scatter(np.full(len(taxas), i), taxas[ferramenta] * 100, s=16 if caixas_artigo else 25,
                    facecolor=cor, edgecolor="white", linewidth=0.5, zorder=3)
     rotulos = list(FERRAMENTAS)
     if exemplo is not None:
@@ -488,31 +497,34 @@ def boxplot_exercicios(ax, taxas: pd.DataFrame, exemplo: str | None = None) -> N
 
 
 def figura_1(programas: pd.DataFrame, taxas: pd.DataFrame, rho: float, pasta: Path) -> None:
-    fig = plt.figure(figsize=(12, 6.7), layout="constrained")
-    grade = fig.add_gridspec(2, 2, height_ratios=[1, 1.18])
+    fig = plt.figure(figsize=(10, 4.85), layout="constrained")
+    grade = fig.add_gridspec(2, 2, height_ratios=[1, 0.95])
     ax = fig.add_subplot(grade[0, 0])
     limite = int(programas["nloc"].max())
     ax.hist(programas["nloc"], bins=np.arange(0, limite + 3, 2), color="#5e7c9b",
             edgecolor="white", linewidth=0.45)
     for corte in RECORTES["quartil_nloc"][1]:
         ax.axvline(corte, color="#173957", linestyle="--", linewidth=1)
-    ax.text(0.98, 0.93, "Cortes: 16, 21, 28", transform=ax.transAxes,
+    ax.text(0.98, 0.97, "Cortes: 16, 21, 28", transform=ax.transAxes,
             ha="right", va="top")
-    ax.set(xlabel="Linhas de código (NLOC)", ylabel="Programas",
-           title=f"(a) Tamanho dos {len(programas):,} programas".replace(",", "."))
+    ax.set(xlabel="Linhas de código (NLOC)", ylabel="Programas", ylim=(0, 150), yticks=[0, 75, 150],
+           title=f"(a) Tamanho: {len(programas):,} programas".replace(",", "."))
     estilo_grafico(ax, "y")
 
     ax = fig.add_subplot(grade[0, 1])
     densidade = ax.hexbin(programas["nloc"], programas["cc_media"], gridsize=27,
                          bins="log", mincnt=1, cmap="Blues", linewidths=0.25)
-    fig.colorbar(densidade, ax=ax, label="Programas/célula (escala log)")
-    ax.text(0.93, 0.92, f"ρ = {numero(rho, 2)}", transform=ax.transAxes, ha="right", va="top")
-    ax.set(xlabel="Linhas de código (NLOC)", ylabel="CC média",
+    densidade.set_norm(LogNorm(vmin=1, vmax=max(100, densidade.get_array().max())))
+    barra = fig.colorbar(densidade, ax=ax, label="Programas/célula (log)")
+    barra.set_ticks([1, 10, 100], labels=["1", "10", "100"])
+    ax.text(0.93, 0.95, f"ρ = {numero(rho, 2)}", transform=ax.transAxes, ha="right", va="top")
+    ax.set(xlabel="Linhas de código (NLOC)", ylabel="CC média", yticks=[0, 10, 20],
            title="(b) Tamanho e complexidade")
+    ax.spines[["top", "right"]].set_visible(False)
 
     ax = fig.add_subplot(grade[1, :])
-    boxplot_exercicios(ax, taxas)
-    ax.set_title("(c) Comparação pareada nos mesmos 25 exercícios")
+    boxplot_exercicios(ax, taxas, caixas_artigo=True)
+    ax.set_title("(c) Comparação pareada: os mesmos 25 exercícios")
     salvar(fig, pasta, "figura_1_tamanho_complexidade_e_pareamento")
 
 
@@ -528,14 +540,14 @@ def barra_intervalo(ax, x, y, inferior, superior, cor: str) -> None:
 
 def figura_2(taxas: pd.DataFrame, contrastes: pd.DataFrame, pasta: Path) -> None:
     quartis = list(RECORTES["quartil_nloc"][2])
-    legenda = ["Q1 ≤16", "Q2 17–21", "Q3 22–28", "Q4 >28"]
+    legenda = ["Q1: ≤16", "Q2: 17–21", "Q3: 22–28", "Q4: >28"]
     t = taxas[taxas["classificacao"].eq("quartil_nloc")]
     pares = contrastes[
         contrastes["classificacao"].eq("quartil_nloc")
         & contrastes["ferramenta_a"].eq("MENTOR") & contrastes["ferramenta_b"].eq("CLARA")
     ].set_index("faixa").reindex(quartis)
-    fig = plt.figure(figsize=(12, 6.7), layout="constrained")
-    grade = fig.add_gridspec(2, 2, width_ratios=[1.18, 1], height_ratios=[1, 1])
+    fig = plt.figure(figsize=(10, 4.4), layout="constrained")
+    grade = fig.add_gridspec(2, 2, width_ratios=[1.25, 1], height_ratios=[0.85, 1])
     ax = fig.add_subplot(grade[0, :])
     posicoes = np.arange(len(quartis))
     for offset, ferramenta, marca in zip((-0.17, 0, 0.17), FERRAMENTAS, ("o", "s", "^"), strict=True):
@@ -545,7 +557,8 @@ def figura_2(taxas: pd.DataFrame, contrastes: pd.DataFrame, pasta: Path) -> None
                     yerr=[v - recorte["ic95_inf"] * 100, recorte["ic95_sup"] * 100 - v],
                     color=CORES[ferramenta], fmt=marca, capsize=3, label=ferramenta)
     ax.set_xticks(posicoes, [f"{nome}\nn={n}" for nome, n in zip(legenda, pares["n_programas"], strict=True)])
-    ax.set(ylim=(-3, 104), ylabel="Aceitos (%)", title="(a) Sucesso por programa nas mesmas faixas de NLOC")
+    ax.set(ylim=(-3, 104), yticks=[0, 50, 100], ylabel="Aceitos (%)",
+           title="(a) Sucesso por programa nas mesmas faixas de NLOC")
     ax.legend(frameon=False, ncol=3, loc="upper right")
     estilo_grafico(ax, "y")
 
@@ -554,16 +567,20 @@ def figura_2(taxas: pd.DataFrame, contrastes: pd.DataFrame, pasta: Path) -> None
     barra_intervalo(ax, pares["delta_pp"].to_numpy(), posicoes,
                     pares["ic95_inf_pp"].to_numpy(), pares["ic95_sup_pp"].to_numpy(), CORES["MENTOR"])
     ax.set_yticks(posicoes, quartis)
-    ax.set(ylim=(3.55, -0.57), xlabel="MENTOR − CLARA (p.p.)", title="(b) Diferenças pareadas e IC95%")
+    ax.tick_params(axis="y", length=0)
+    ax.set(ylim=(3.55, -0.57), xticks=[0, 10, 20, 30], xlabel="MENTOR − CLARA (p.p.)")
+    ax.set_title("(b) Diferenças pareadas e IC95%", loc="left")
     estilo_grafico(ax, "x")
+    ax.spines["left"].set_visible(False)
 
     tabela = fig.add_subplot(grade[1, 1], sharey=ax)
     tabela.set(xlim=(0, 1))
     tabela.axis("off")
-    tabela.text(0.05, -0.45, "Δ [IC95%], p.p.", weight="bold", va="center")
+    tabela.text(0.45, -0.45, "Δ [IC95%], p.p.", weight="bold", va="center", ha="center")
     tabela.text(0.94, -0.45, "p Holm", weight="bold", va="center", ha="right")
     for y, linha in zip(posicoes, pares.itertuples(), strict=True):
-        tabela.text(0.05, y, f"{numero(linha.delta_pp)} [{numero(linha.ic95_inf_pp)} a {numero(linha.ic95_sup_pp)}]", va="center")
+        tabela.text(0.45, y, f"{numero(linha.delta_pp)} [{numero(linha.ic95_inf_pp)}; {numero(linha.ic95_sup_pp)}]",
+                    va="center", ha="center")
         tabela.text(0.94, y, valor_p(linha.p_holm), va="center", ha="right")
     salvar(fig, pasta, "figura_2_sucesso_e_contrastes_por_quartil")
 
